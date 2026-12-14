@@ -209,7 +209,7 @@
     <div id="status-bar"></div>
 
     <div id="empty-state">
-      <h2>한글 문서(.hwp / .hwpx) 열기 (v3)</h2>
+      <h2>한글 문서(.hwp / .hwpx) 열기 (v4)</h2>
       <p>여기를 터치하거나 파일을 선택하세요.<br />인터넷 없이 기기 내부에서 안전하게 열립니다.</p>
     </div>
 
@@ -218,15 +218,9 @@
     </div>
   </main>
 
-  <script>
-    window.__bundleError = null;
-    window.addEventListener('error', (e) => {
-      if (!window.__bundleError && e.message) {
-        window.__bundleError = e.message;
-      }
-    });
-  </script>
   <script src="./jszip.min.js"></script>
+  <script src="./cfb.min.js"></script>
+  <script src="./pako.min.js"></script>
   <script src="./hwp_bundle.js"></script>
 
   <script>
@@ -277,7 +271,6 @@
       return false;
     }
 
-    // HWPX(ZIP + XML) 파싱
     async function renderHwpx(arrayBuffer) {
       const JSZipLib = window.JSZip;
       if (!JSZipLib) {
@@ -344,12 +337,11 @@
       viewerContent.appendChild(docEl);
     }
 
-    // HWP 5.0 내장 예비 파서 (CFB + Pako)
     function renderHwpFallback(uint8) {
       const CFB = window.CFB;
       const pako = window.pako;
       if (!CFB || !pako) {
-        throw new Error(window.__bundleError || '내장 HWP 파서 모듈을 불러오지 못했습니다.');
+        throw new Error('내장 HWP 파서 모듈(CFB/Pako)을 불러오지 못했습니다.');
       }
 
       const cfb = CFB.read(uint8, { type: 'array' });
@@ -387,7 +379,7 @@
 
       const notice = document.createElement('div');
       notice.className = 'fallback-notice';
-      notice.textContent = '※ 복합 양식 문서로 인해 본문 텍스트 우선 모드로 표시합니다.';
+      notice.textContent = '※ 본문 텍스트 우선 모드로 표시합니다.';
       docEl.appendChild(notice);
 
       for (const sec of sectionIndices) {
@@ -407,16 +399,18 @@
           }
           if (offset + size > raw.length) break;
 
-          // HWPTAG_PARA_TEXT (67)
           if (tagId === 67) {
             let line = '';
             for (let i = 0; i + 1 < size; i += 2) {
               const code = view.getUint16(offset + i, true);
               if (code === 10 || code === 13) {
                 line += '\n';
+              } else if (code === 9) {
+                line += '  ';
+                i += 14;
               } else if (code < 32) {
                 if (![0, 24, 25, 26, 27, 28, 29, 30, 31].includes(code)) {
-                  i += 14; // 인라인/확장 컨트롤 8 WCHAR 스킵
+                  i += 14;
                 }
               } else {
                 line += String.fromCharCode(code);
@@ -464,7 +458,6 @@
                 renderedByHwpJs = true;
               }
             } catch (hwpErr) {
-              console.warn('hwp.js 렌더링 실패, 예비 파서로 전환:', hwpErr);
               viewerContent.innerHTML = '';
             }
           }
