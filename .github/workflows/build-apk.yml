@@ -26,8 +26,6 @@ jobs:
 
           mkdir -p $GITHUB_WORKSPACE/app/src/main/assets
           cp /tmp/bundle/node_modules/jszip/dist/jszip.min.js $GITHUB_WORKSPACE/app/src/main/assets/jszip.min.js
-          cp /tmp/bundle/node_modules/cfb/dist/cfb.min.js $GITHUB_WORKSPACE/app/src/main/assets/cfb.min.js
-          cp /tmp/bundle/node_modules/pako/dist/pako.min.js $GITHUB_WORKSPACE/app/src/main/assets/pako.min.js
 
           echo "module.exports = {};" > empty.js
           cat << 'EOF' > shim.js
@@ -40,6 +38,19 @@ jobs:
             window.require = function () { return {}; };
           }
           EOF
+
+          cat << 'EOF' > cfb_entry.js
+          import * as CFB from 'cfb';
+          window.CFB = CFB.default || CFB;
+          EOF
+          npx esbuild cfb_entry.js --bundle --minify --platform=browser --format=iife --inject:shim.js --define:global=window --alias:fs=/tmp/bundle/empty.js --outfile=$GITHUB_WORKSPACE/app/src/main/assets/cfb.min.js
+
+          cat << 'EOF' > pako_entry.js
+          import * as pako from 'pako';
+          window.pako = pako.default || pako;
+          EOF
+          npx esbuild pako_entry.js --bundle --minify --platform=browser --format=iife --outfile=$GITHUB_WORKSPACE/app/src/main/assets/pako.min.js
+
           cat << 'EOF' > entry.js
           import * as HwpMod from 'hwp.js';
           const ViewerClass = HwpMod.Viewer || (HwpMod.default && HwpMod.default.Viewer) || (typeof HwpMod.default === 'function' ? HwpMod.default : null);
