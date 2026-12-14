@@ -23,7 +23,7 @@ jobs:
           mkdir -p /tmp/bundle && cd /tmp/bundle
           npm init -y
           npm install hwp.js jszip cfb pako buffer process esbuild
-          echo "export default {};" > empty.js
+          echo "module.exports = {};" > empty.js
           cat << 'EOF' > shim.js
           import { Buffer } from 'buffer';
           import process from 'process';
@@ -46,7 +46,7 @@ jobs:
           EOF
           mkdir -p $GITHUB_WORKSPACE/app/src/main/assets
           cp /tmp/bundle/node_modules/jszip/dist/jszip.min.js $GITHUB_WORKSPACE/app/src/main/assets/jszip.min.js
-          npx esbuild entry.js --bundle --minify --platform=browser --format=iife --inject:shim.js --define:global=window --alias:fs=/tmp/bundle/empty.js --alias:path=/tmp/bundle/empty.js --alias:crypto=/tmp/bundle/empty.js --outfile=$GITHUB_WORKSPACE/app/src/main/assets/hwp_bundle.js
+          npx esbuild entry.js --bundle --minify --platform=browser --format=iife --inject:shim.js --define:global=window --alias:fs=/tmp/bundle/empty.js --alias:path=/tmp/bundle/empty.js --alias:crypto=/tmp/bundle/empty.js --alias:zlib=/tmp/bundle/empty.js --outfile=$GITHUB_WORKSPACE/app/src/main/assets/hwp_bundle.js
 
       - name: 4. JDK 17 설정
         uses: actions/setup-java@v4
