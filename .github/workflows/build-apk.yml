@@ -22,17 +22,21 @@ jobs:
         run: |
           mkdir -p /tmp/bundle && cd /tmp/bundle
           npm init -y
-          npm install hwp.js jszip buffer esbuild
-          cat << 'EOF' > entry.js
+          npm install hwp.js jszip buffer process esbuild
+          cat << 'EOF' > shim.js
           import { Buffer } from 'buffer';
-          import { Viewer } from 'hwp.js';
-          import JSZip from 'jszip';
+          import process from 'process';
+          window.global = window;
           window.Buffer = Buffer;
-          window.HwpViewer = Viewer;
-          window.JSZip = JSZip;
+          window.process = process;
+          EOF
+          cat << 'EOF' > entry.js
+          import * as HwpMod from 'hwp.js';
+          window.HwpViewer = HwpMod.Viewer || (HwpMod.default && HwpMod.default.Viewer) || HwpMod.default;
           EOF
           mkdir -p $GITHUB_WORKSPACE/app/src/main/assets
-          npx esbuild entry.js --bundle --minify --platform=browser --format=iife --external:fs --external:path --external:crypto --outfile=$GITHUB_WORKSPACE/app/src/main/assets/hwp_bundle.js
+          cp /tmp/bundle/node_modules/jszip/dist/jszip.min.js $GITHUB_WORKSPACE/app/src/main/assets/jszip.min.js
+          npx esbuild entry.js --bundle --minify --platform=browser --format=iife --inject:shim.js --define:global=window --external:fs --external:path --external:crypto --outfile=$GITHUB_WORKSPACE/app/src/main/assets/hwp_bundle.js
 
       - name: 4. JDK 17 설정
         uses: actions/setup-java@v4
