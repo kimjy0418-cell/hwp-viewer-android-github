@@ -6,7 +6,7 @@
   <title>모바일 한글(.hwp / .hwpx) 뷰어</title>
   <style>
     :root {
-      --bg: #f1f5f9;
+      --bg: #e2e8f0;
       --bar-bg: #1e293b;
       --bar-text: #f8fafc;
       --accent: #3b82f6;
@@ -17,7 +17,7 @@
 
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+      font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
       background: var(--bg);
       color: #0f172a;
       display: flex;
@@ -90,7 +90,7 @@
       overflow: auto;
       -webkit-overflow-scrolling: touch;
       position: relative;
-      padding: 16px 12px 40px;
+      padding: 16px 12px 48px;
     }
 
     #empty-state {
@@ -149,42 +149,52 @@
       display: inline-block;
     }
 
+    /* A4 용지 비율 문서 시트 */
     .doc-page {
       width: 794px;
+      min-height: 1123px;
       background: #fff;
-      padding: 56px 52px;
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
-      line-height: 1.75;
-      font-size: 14px;
+      padding: 64px 58px;
+      box-shadow: 0 3px 14px rgba(0, 0, 0, 0.12);
+      line-height: 1.65;
+      font-size: 13.5px;
       color: #111;
     }
 
     .doc-page p {
-      margin: 0 0 8px;
+      margin: 0 0 6px;
       white-space: pre-wrap;
-      word-break: break-word;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+
+    .doc-page p.empty-line {
+      height: 10px;
+      margin: 0;
     }
 
     .doc-page table {
       width: 100%;
       border-collapse: collapse;
-      margin: 12px 0;
-      font-size: 13px;
+      table-layout: fixed;
+      margin: 10px 0 14px;
+      font-size: 12.5px;
     }
 
     .doc-page td, .doc-page th {
-      border: 1px solid #94a3b8;
+      border: 1px solid #334155;
       padding: 6px 8px;
-      vertical-align: top;
+      vertical-align: middle;
+      word-break: keep-all;
+      overflow-wrap: break-word;
     }
 
-    .fallback-notice {
-      background: #fef3c7;
-      color: #92400e;
-      padding: 8px 12px;
-      border-radius: 6px;
-      font-size: 12px;
-      margin-bottom: 16px;
+    .doc-page td p, .doc-page th p {
+      margin: 0 0 3px;
+    }
+
+    .doc-page td p:last-child, .doc-page th p:last-child {
+      margin-bottom: 0;
     }
 
     input[type="file"] { display: none; }
@@ -209,7 +219,7 @@
     <div id="status-bar"></div>
 
     <div id="empty-state">
-      <h2>한글 문서(.hwp / .hwpx) 열기 (v4)</h2>
+      <h2>한글 문서(.hwp / .hwpx) 열기 (v5)</h2>
       <p>여기를 터치하거나 파일을 선택하세요.<br />인터넷 없이 기기 내부에서 안전하게 열립니다.</p>
     </div>
 
@@ -221,7 +231,6 @@
   <script src="./jszip.min.js"></script>
   <script src="./cfb.min.js"></script>
   <script src="./pako.min.js"></script>
-  <script src="./hwp_bundle.js"></script>
 
   <script>
     const fileInput = document.getElementById('file-input');
@@ -271,13 +280,125 @@
       return false;
     }
 
+    function buildStyledParagraph(text, style = {}) {
+      const pEl = document.createElement('p');
+      if (!text || text.trim() === '') {
+        pEl.className = 'empty-line';
+        return pEl;
+      }
+      pEl.textContent = text;
+      if (style.align) pEl.style.textAlign = style.align;
+      if (style.sizePt && style.sizePt >= 8 && style.sizePt <= 48) {
+        pEl.style.fontSize = `${Math.round(style.sizePt * 1.33)}px`;
+      }
+      if (style.bold) pEl.style.fontWeight = '700';
+      return pEl;
+    }
+
+    // ==========================================
+    // 1. HWPX(OWPML) 표·셀병합·줄바꿈 정밀 파서
+    // ==========================================
+    function renderHwpxTable(tbl, paraAlignMap, charStyleMap) {
+      const tableEl = document.createElement('table');
+      const rows = Array.from(tbl.getElementsByTagNameNS('*', 'tr')).filter(
+        (tr) => tr.parentElement === tbl
+      );
+
+      for (const tr of rows) {
+        const trEl = document.createElement('tr');
+        const cells = Array.from(tr.getElementsByTagNameNS('*', 'tc')).filter(
+          (tc) => tc.parentElement === tr
+        );
+
+        let totalRowWidth = 0;
+        const cellInfos = cells.map((tc) => {
+          const spanEl = tc.getElementsByTagNameNS('*', 'cellSpan')[0];
+          const szEl = tc.getElementsByTagNameNS('*', 'cellSz')[0];
+          const colSpan = spanEl ? parseInt(spanEl.getAttribute('colSpan') || '1', 10) : 1;
+          const rowSpan = spanEl ? parseInt(spanEl.getAttribute('rowSpan') || '1', 10) : 1;
+          const width = szEl ? parseInt(szEl.getAttribute('width') || '0', 10) : 0;
+          totalRowWidth += width;
+          return { tc, colSpan, rowSpan, width };
+        });
+
+        for (const info of cellInfos) {
+          const tdEl = document.createElement('td');
+          if (info.colSpan > 1) tdEl.colSpan = info.colSpan;
+          if (info.rowSpan > 1) tdEl.rowSpan = info.rowSpan;
+          if (totalRowWidth > 0 && info.width > 0) {
+            tdEl.style.width = `${((info.width / totalRowWidth) * 100).toFixed(1)}%`;
+          }
+
+          const cellParas = Array.from(info.tc.getElementsByTagNameNS('*', 'p')).filter(
+            (p) => !hasAncestorLocalName(p, 'tbl') || p.closest('tbl') === tbl
+          );
+
+          for (const cp of cellParas) {
+            const nestedTables = Array.from(cp.getElementsByTagNameNS('*', 'tbl')).filter(
+              (nt) => nt.closest('tc') === info.tc
+            );
+            for (const nt of nestedTables) {
+              tdEl.appendChild(renderHwpxTable(nt, paraAlignMap, charStyleMap));
+            }
+
+            const texts = Array.from(cp.getElementsByTagNameNS('*', 't'))
+              .filter((t) => t.closest('tc') === info.tc)
+              .map((t) => t.textContent)
+              .join('');
+
+            const pPrId = cp.getAttribute('paraPrIDRef');
+            const firstRun = cp.getElementsByTagNameNS('*', 'run')[0];
+            const cPrId = firstRun ? firstRun.getAttribute('charPrIDRef') : null;
+            const cStyle = (cPrId && charStyleMap[cPrId]) || {};
+            const align = (pPrId && paraAlignMap[pPrId]) || 'left';
+
+            if (texts.trim() !== '') {
+              tdEl.appendChild(buildStyledParagraph(texts, { align, ...cStyle }));
+            }
+          }
+
+          trEl.appendChild(tdEl);
+        }
+        tableEl.appendChild(trEl);
+      }
+      return tableEl;
+    }
+
     async function renderHwpx(arrayBuffer) {
       const JSZipLib = window.JSZip;
-      if (!JSZipLib) {
-        throw new Error('JSZip 모듈이 로드되지 않았습니다.');
-      }
+      if (!JSZipLib) throw new Error('JSZip 모듈이 로드되지 않았습니다.');
 
       const zip = await JSZipLib.loadAsync(arrayBuffer);
+      const parser = new DOMParser();
+
+      // header.xml에서 정렬 및 글자 스타일 읽기
+      const paraAlignMap = {};
+      const charStyleMap = {};
+      const headerKey = Object.keys(zip.files).find((n) => /Contents[\/\\]header\.xml$/i.test(n));
+      if (headerKey) {
+        const hXml = await zip.files[headerKey].async('string');
+        const hDoc = parser.parseFromString(hXml, 'application/xml');
+
+        for (const pPr of hDoc.getElementsByTagNameNS('*', 'paraPr')) {
+          const id = pPr.getAttribute('id');
+          const alignEl = pPr.getElementsByTagNameNS('*', 'align')[0];
+          const horz = alignEl ? (alignEl.getAttribute('horizontal') || '').toUpperCase() : '';
+          if (id) {
+            paraAlignMap[id] =
+              horz === 'CENTER' ? 'center' : horz === 'RIGHT' ? 'right' : horz === 'JUSTIFY' ? 'justify' : 'left';
+          }
+        }
+
+        for (const cPr of hDoc.getElementsByTagNameNS('*', 'charPr')) {
+          const id = cPr.getAttribute('id');
+          const height = parseInt(cPr.getAttribute('height') || '1000', 10);
+          const bold = cPr.getElementsByTagNameNS('*', 'bold').length > 0;
+          if (id) {
+            charStyleMap[id] = { sizePt: height / 100, bold };
+          }
+        }
+      }
+
       const sectionFiles = Object.keys(zip.files)
         .filter((name) => /^\/?Contents[\/\\]section\d+\.xml$/i.test(name))
         .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
@@ -288,7 +409,6 @@
 
       const docEl = document.createElement('div');
       docEl.className = 'doc-page';
-      const parser = new DOMParser();
 
       for (const path of sectionFiles) {
         const xmlText = await zip.files[path].async('string');
@@ -298,27 +418,11 @@
         for (const p of paragraphs) {
           if (hasAncestorLocalName(p, 'tbl')) continue;
 
-          const tables = p.getElementsByTagNameNS('*', 'tbl');
+          const tables = Array.from(p.getElementsByTagNameNS('*', 'tbl')).filter(
+            (tbl) => !hasAncestorLocalName(tbl, 'tbl')
+          );
           for (const tbl of tables) {
-            if (hasAncestorLocalName(tbl, 'tbl')) continue;
-            const tableEl = document.createElement('table');
-            const rows = tbl.getElementsByTagNameNS('*', 'tr');
-            for (const tr of rows) {
-              if (tr.parentElement && tr.parentElement !== tbl) continue;
-              const trEl = document.createElement('tr');
-              const cells = tr.getElementsByTagNameNS('*', 'tc');
-              for (const tc of cells) {
-                if (tc.parentElement && tc.parentElement !== tr) continue;
-                const tdEl = document.createElement('td');
-                const cellTexts = Array.from(tc.getElementsByTagNameNS('*', 't'))
-                  .map((t) => t.textContent)
-                  .join('');
-                tdEl.textContent = cellTexts;
-                trEl.appendChild(tdEl);
-              }
-              tableEl.appendChild(trEl);
-            }
-            docEl.appendChild(tableEl);
+            docEl.appendChild(renderHwpxTable(tbl, paraAlignMap, charStyleMap));
           }
 
           const texts = Array.from(p.getElementsByTagNameNS('*', 't'))
@@ -326,18 +430,130 @@
             .map((t) => t.textContent)
             .join('');
 
-          if (texts.trim() !== '') {
-            const pEl = document.createElement('p');
-            pEl.textContent = texts;
-            docEl.appendChild(pEl);
-          }
+          const pPrId = p.getAttribute('paraPrIDRef');
+          const firstRun = p.getElementsByTagNameNS('*', 'run')[0];
+          const cPrId = firstRun ? firstRun.getAttribute('charPrIDRef') : null;
+          const cStyle = (cPrId && charStyleMap[cPrId]) || {};
+          const align = (pPrId && paraAlignMap[pPrId]) || 'left';
+
+          docEl.appendChild(buildStyledParagraph(texts, { align, ...cStyle }));
         }
       }
 
       viewerContent.appendChild(docEl);
     }
 
-    function renderHwpFallback(uint8) {
+    // ==========================================
+    // 2. HWP 5.0 바이너리 표·정렬·서식 정밀 파서
+    // ==========================================
+    function iterateRecords(raw, callback) {
+      const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+      let offset = 0;
+      while (offset + 4 <= raw.length) {
+        const header = view.getUint32(offset, true);
+        offset += 4;
+        const tagId = header & 0x3FF;
+        const level = (header >> 10) & 0x3FF;
+        let size = (header >> 20) & 0xFFF;
+        if (size === 0xFFF) {
+          if (offset + 4 > raw.length) break;
+          size = view.getUint32(offset, true);
+          offset += 4;
+        }
+        if (offset + size > raw.length) break;
+        callback(tagId, level, offset, size, view);
+        offset += size;
+      }
+    }
+
+    function decodeParaText(view, offset, size) {
+      let line = '';
+      for (let i = 0; i + 1 < size; i += 2) {
+        const code = view.getUint16(offset + i, true);
+        if (code === 10 || code === 13) {
+          line += '\n';
+        } else if (code === 9) {
+          line += '    ';
+          i += 14;
+        } else if (code === 30 || code === 31) {
+          line += ' ';
+        } else if (code === 24) {
+          line += '-';
+        } else if (code < 32) {
+          if (![0, 25, 26, 27, 28, 29].includes(code)) {
+            i += 14;
+          }
+        } else {
+          line += String.fromCharCode(code);
+        }
+      }
+      return line;
+    }
+
+    function renderHwpTableModel(tbl) {
+      const tableEl = document.createElement('table');
+      if (!tbl.cells || tbl.cells.length === 0) return tableEl;
+
+      const rowCount = tbl.rows || 1;
+      const colCount = tbl.cols || 1;
+      const hasValidCoords = tbl.cells.every(
+        (c) => c.rowAddr >= 0 && c.rowAddr < rowCount && c.colAddr >= 0 && c.colAddr < colCount
+      );
+
+      // 열별 기준 너비 계산
+      const colWidths = new Array(colCount).fill(0);
+      if (hasValidCoords) {
+        for (const c of tbl.cells) {
+          if (c.colSpan === 1 && c.width > 0) {
+            colWidths[c.colAddr] = c.width;
+          }
+        }
+      }
+      const totalWidth = colWidths.reduce((a, b) => a + b, 0);
+
+      if (hasValidCoords) {
+        const grid = Array.from({ length: rowCount }, () => new Array(colCount).fill(null));
+        for (const c of tbl.cells) {
+          grid[c.rowAddr][c.colAddr] = c;
+        }
+
+        for (let r = 0; r < rowCount; r++) {
+          const trEl = document.createElement('tr');
+          for (let c = 0; c < colCount; c++) {
+            const cell = grid[r][c];
+            if (!cell) continue;
+            const tdEl = document.createElement('td');
+            if (cell.colSpan > 1) tdEl.colSpan = cell.colSpan;
+            if (cell.rowSpan > 1) tdEl.rowSpan = cell.rowSpan;
+            if (totalWidth > 0 && cell.width > 0) {
+              tdEl.style.width = `${((cell.width / totalWidth) * 100).toFixed(1)}%`;
+            }
+            for (const item of cell.items) {
+              tdEl.appendChild(item);
+            }
+            trEl.appendChild(tdEl);
+          }
+          tableEl.appendChild(trEl);
+        }
+      } else {
+        // 좌표 매핑 불가 시 열 개수 기준 순차 배치
+        for (let i = 0; i < tbl.cells.length; i += colCount) {
+          const trEl = document.createElement('tr');
+          for (let j = 0; j < colCount && i + j < tbl.cells.length; j++) {
+            const cell = tbl.cells[i + j];
+            const tdEl = document.createElement('td');
+            for (const item of cell.items) {
+              tdEl.appendChild(item);
+            }
+            trEl.appendChild(tdEl);
+          }
+          tableEl.appendChild(trEl);
+        }
+      }
+      return tableEl;
+    }
+
+    function renderHwpStructured(uint8) {
       const CFB = window.CFB;
       const pako = window.pako;
       if (!CFB || !pako) {
@@ -349,8 +565,12 @@
       const paths = cfb.FullPaths || [];
 
       let isCompressed = true;
+      let docInfoRaw = null;
+      const sectionIndices = [];
+
       for (let i = 0; i < paths.length; i++) {
-        if (/FileHeader$/i.test(paths[i]) && entries[i] && entries[i].content) {
+        if (!entries[i] || !entries[i].content) continue;
+        if (/FileHeader$/i.test(paths[i])) {
           const fh = new Uint8Array(entries[i].content);
           if (fh.length >= 40) {
             const props = new DataView(fh.buffer, fh.byteOffset, fh.byteLength).getUint32(36, true);
@@ -359,71 +579,138 @@
               throw new Error('이 문서는 암호화 또는 배포용 문서로 잠겨 있어 한컴오피스 뷰어 앱에서만 열 수 있습니다.');
             }
           }
-        }
-      }
-
-      const sectionIndices = [];
-      for (let i = 0; i < paths.length; i++) {
-        if (/BodyText\/Section\d+$/i.test(paths[i]) && entries[i] && entries[i].content) {
+        } else if (/DocInfo$/i.test(paths[i])) {
+          docInfoRaw = new Uint8Array(entries[i].content);
+        } else if (/BodyText\/Section\d+$/i.test(paths[i])) {
           sectionIndices.push({ path: paths[i], content: new Uint8Array(entries[i].content) });
         }
       }
-      sectionIndices.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
 
+      sectionIndices.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
       if (sectionIndices.length === 0) {
-        throw new Error('본문 스트림(BodyText)을 찾을 수 없습니다. (구형 HWP 3.0 또는 배포용 문서)');
+        throw new Error('본문 스트림(BodyText)을 찾을 수 없습니다.');
+      }
+
+      // DocInfo에서 문단 정렬과 글자 크기/굵기 읽기
+      const charShapes = [];
+      const paraShapes = [];
+      if (docInfoRaw) {
+        try {
+          const dRaw = isCompressed ? pako.inflateRaw(docInfoRaw) : docInfoRaw;
+          iterateRecords(dRaw, (tagId, level, offset, size, view) => {
+            if (tagId === 21 && size >= 50) {
+              const baseSize = view.getInt32(offset + 42, true);
+              const attr = view.getUint32(offset + 46, true);
+              charShapes.push({ sizePt: baseSize / 100, bold: (attr & 0x02) !== 0 });
+            } else if (tagId === 25 && size >= 4) {
+              const prop1 = view.getUint32(offset, true);
+              const alignCode = (prop1 >> 2) & 0x07;
+              const align =
+                alignCode === 3 ? 'center' : alignCode === 2 ? 'right' : alignCode === 0 ? 'justify' : 'left';
+              paraShapes.push({ align });
+            }
+          });
+        } catch (e) {
+          console.warn('DocInfo 스타일 파싱 생략:', e);
+        }
       }
 
       const docEl = document.createElement('div');
       docEl.className = 'doc-page';
 
-      const notice = document.createElement('div');
-      notice.className = 'fallback-notice';
-      notice.textContent = '※ 본문 텍스트 우선 모드로 표시합니다.';
-      docEl.appendChild(notice);
-
       for (const sec of sectionIndices) {
         const raw = isCompressed ? pako.inflateRaw(sec.content) : sec.content;
-        const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-        let offset = 0;
+        const tableStack = [];
+        let curParaAlign = 'left';
+        let curCharStyle = {};
 
-        while (offset + 4 <= raw.length) {
-          const header = view.getUint32(offset, true);
-          offset += 4;
-          const tagId = header & 0x3FF;
-          let size = (header >> 20) & 0xFFF;
-          if (size === 0xFFF) {
-            if (offset + 4 > raw.length) break;
-            size = view.getUint32(offset, true);
-            offset += 4;
+        const flushCompletedTables = (currentLevel) => {
+          while (tableStack.length > 0 && currentLevel <= tableStack[tableStack.length - 1].level) {
+            const finished = tableStack.pop();
+            const tableDom = renderHwpTableModel(finished);
+            if (tableStack.length > 0) {
+              const parentTbl = tableStack[tableStack.length - 1];
+              if (parentTbl.currentCell) parentTbl.currentCell.items.push(tableDom);
+            } else {
+              docEl.appendChild(tableDom);
+            }
           }
-          if (offset + size > raw.length) break;
+        };
 
-          if (tagId === 67) {
-            let line = '';
-            for (let i = 0; i + 1 < size; i += 2) {
-              const code = view.getUint16(offset + i, true);
-              if (code === 10 || code === 13) {
-                line += '\n';
-              } else if (code === 9) {
-                line += '  ';
-                i += 14;
-              } else if (code < 32) {
-                if (![0, 24, 25, 26, 27, 28, 29, 30, 31].includes(code)) {
-                  i += 14;
-                }
-              } else {
-                line += String.fromCharCode(code);
+        iterateRecords(raw, (tagId, level, offset, size, view) => {
+          flushCompletedTables(level);
+
+          // 71: HWPTAG_CTRL_HEADER ('tbl ')
+          if (tagId === 71 && size >= 4) {
+            const c0 = String.fromCharCode(view.getUint8(offset));
+            const c1 = String.fromCharCode(view.getUint8(offset + 1));
+            const c2 = String.fromCharCode(view.getUint8(offset + 2));
+            const c3 = String.fromCharCode(view.getUint8(offset + 3));
+            const ctrlId = c0 + c1 + c2 + c3;
+            if (ctrlId === ' lbt' || ctrlId === 'tbl ') {
+              tableStack.push({ level, rows: 1, cols: 1, cells: [], currentCell: null });
+            }
+            return;
+          }
+
+          const activeTbl = tableStack.length > 0 ? tableStack[tableStack.length - 1] : null;
+
+          // 77: HWPTAG_TABLE
+          if (activeTbl && tagId === 77 && level === activeTbl.level + 1 && size >= 8) {
+            activeTbl.rows = view.getUint16(offset + 4, true) || 1;
+            activeTbl.cols = view.getUint16(offset + 6, true) || 1;
+            return;
+          }
+
+          // 72: HWPTAG_LIST_HEADER (표 셀 시작)
+          if (activeTbl && tagId === 72 && level === activeTbl.level + 1) {
+            let cell = { colAddr: -1, rowAddr: -1, colSpan: 1, rowSpan: 1, width: 0, items: [] };
+            if (size >= 32) {
+              const base = offset + size - 26;
+              const colAddr = view.getUint16(base, true);
+              const rowAddr = view.getUint16(base + 2, true);
+              const colSpan = view.getUint16(base + 4, true) || 1;
+              const rowSpan = view.getUint16(base + 6, true) || 1;
+              const width = view.getUint32(base + 8, true);
+              if (rowAddr < activeTbl.rows && colAddr < activeTbl.cols) {
+                cell = { colAddr, rowAddr, colSpan, rowSpan, width, items: [] };
               }
             }
-            if (line.trim() !== '') {
-              const pEl = document.createElement('p');
-              pEl.textContent = line;
-              docEl.appendChild(pEl);
+            activeTbl.cells.push(cell);
+            activeTbl.currentCell = cell;
+            return;
+          }
+
+          // 66: HWPTAG_PARA_HEADER
+          if (tagId === 66 && size >= 10) {
+            const pShapeId = view.getUint16(offset + 8, true);
+            curParaAlign = (paraShapes[pShapeId] && paraShapes[pShapeId].align) || 'left';
+            curCharStyle = {};
+            return;
+          }
+
+          // 68: HWPTAG_PARA_CHAR_SHAPE
+          if (tagId === 68 && size >= 8) {
+            const cShapeId = view.getUint32(offset + 4, true);
+            if (charShapes[cShapeId]) curCharStyle = charShapes[cShapeId];
+            return;
+          }
+
+          // 67: HWPTAG_PARA_TEXT
+          if (tagId === 67) {
+            const text = decodeParaText(view, offset, size);
+            const pDom = buildStyledParagraph(text, { align: curParaAlign, ...curCharStyle });
+            if (activeTbl && activeTbl.currentCell) {
+              if (text.trim() !== '') {
+                activeTbl.currentCell.items.push(pDom);
+              }
+            } else {
+              docEl.appendChild(pDom);
             }
           }
-          offset += size;
-        }
+        });
+
+        flushCompletedTables(-1);
       }
 
       viewerContent.appendChild(docEl);
@@ -448,23 +735,7 @@
         const buffer = await file.arrayBuffer();
 
         if (ext === 'hwp') {
-          const uint8 = new Uint8Array(buffer);
-          let renderedByHwpJs = false;
-
-          if (typeof window.HwpViewer === 'function') {
-            try {
-              new window.HwpViewer(viewerContent, uint8, { type: 'array' });
-              if (viewerContent.textContent.trim().length > 0) {
-                renderedByHwpJs = true;
-              }
-            } catch (hwpErr) {
-              viewerContent.innerHTML = '';
-            }
-          }
-
-          if (!renderedByHwpJs) {
-            renderHwpFallback(uint8);
-          }
+          renderHwpStructured(new Uint8Array(buffer));
         } else {
           await renderHwpx(buffer);
         }
