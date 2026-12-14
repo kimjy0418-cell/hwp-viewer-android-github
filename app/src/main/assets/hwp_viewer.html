@@ -149,33 +149,42 @@
       display: inline-block;
     }
 
-    .hwpx-doc {
+    .doc-page {
       width: 794px;
       background: #fff;
       padding: 56px 52px;
       box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
-      line-height: 1.7;
+      line-height: 1.75;
       font-size: 14px;
       color: #111;
     }
 
-    .hwpx-doc p {
+    .doc-page p {
       margin: 0 0 8px;
       white-space: pre-wrap;
       word-break: break-word;
     }
 
-    .hwpx-doc table {
+    .doc-page table {
       width: 100%;
       border-collapse: collapse;
       margin: 12px 0;
       font-size: 13px;
     }
 
-    .hwpx-doc td, .hwpx-doc th {
+    .doc-page td, .doc-page th {
       border: 1px solid #94a3b8;
       padding: 6px 8px;
       vertical-align: top;
+    }
+
+    .fallback-notice {
+      background: #fef3c7;
+      color: #92400e;
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      margin-bottom: 16px;
     }
 
     input[type="file"] { display: none; }
@@ -200,7 +209,7 @@
     <div id="status-bar"></div>
 
     <div id="empty-state">
-      <h2>한글 문서(.hwp / .hwpx) 열기</h2>
+      <h2>한글 문서(.hwp / .hwpx) 열기 (v3)</h2>
       <p>여기를 터치하거나 파일을 선택하세요.<br />인터넷 없이 기기 내부에서 안전하게 열립니다.</p>
     </div>
 
@@ -209,6 +218,14 @@
     </div>
   </main>
 
+  <script>
+    window.__bundleError = null;
+    window.addEventListener('error', (e) => {
+      if (!window.__bundleError && e.message) {
+        window.__bundleError = e.message;
+      }
+    });
+  </script>
   <script src="./jszip.min.js"></script>
   <script src="./hwp_bundle.js"></script>
 
@@ -260,10 +277,11 @@
       return false;
     }
 
+    // HWPX(ZIP + XML) 파싱
     async function renderHwpx(arrayBuffer) {
       const JSZipLib = window.JSZip;
       if (!JSZipLib) {
-        throw new Error('JSZip 압축 해제 모듈이 로드되지 않았습니다.');
+        throw new Error('JSZip 모듈이 로드되지 않았습니다.');
       }
 
       const zip = await JSZipLib.loadAsync(arrayBuffer);
@@ -272,11 +290,11 @@
         .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
       if (sectionFiles.length === 0) {
-        throw new Error('HWPX 내부에서 본문 섹션(section XML)을 찾을 수 없습니다.');
+        throw new Error('HWPX 내부에서 본문 섹션을 찾을 수 없습니다.');
       }
 
       const docEl = document.createElement('div');
-      docEl.className = 'hwpx-doc';
+      docEl.className = 'doc-page';
       const parser = new DOMParser();
 
       for (const path of sectionFiles) {
@@ -326,6 +344,97 @@
       viewerContent.appendChild(docEl);
     }
 
+    // HWP 5.0 내장 예비 파서 (CFB + Pako)
+    function renderHwpFallback(uint8) {
+      const CFB = window.CFB;
+      const pako = window.pako;
+      if (!CFB || !pako) {
+        throw new Error(window.__bundleError || '내장 HWP 파서 모듈을 불러오지 못했습니다.');
+      }
+
+      const cfb = CFB.read(uint8, { type: 'array' });
+      const entries = cfb.FileIndex || [];
+      const paths = cfb.FullPaths || [];
+
+      let isCompressed = true;
+      for (let i = 0; i < paths.length; i++) {
+        if (/FileHeader$/i.test(paths[i]) && entries[i] && entries[i].content) {
+          const fh = new Uint8Array(entries[i].content);
+          if (fh.length >= 40) {
+            const props = new DataView(fh.buffer, fh.byteOffset, fh.byteLength).getUint32(36, true);
+            isCompressed = (props & 0x01) !== 0;
+            if ((props & 0x02) !== 0 || (props & 0x04) !== 0) {
+              throw new Error('이 문서는 암호화 또는 배포용 문서로 잠겨 있어 한컴오피스 뷰어 앱에서만 열 수 있습니다.');
+            }
+          }
+        }
+      }
+
+      const sectionIndices = [];
+      for (let i = 0; i < paths.length; i++) {
+        if (/BodyText\/Section\d+$/i.test(paths[i]) && entries[i] && entries[i].content) {
+          sectionIndices.push({ path: paths[i], content: new Uint8Array(entries[i].content) });
+        }
+      }
+      sectionIndices.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+
+      if (sectionIndices.length === 0) {
+        throw new Error('본문 스트림(BodyText)을 찾을 수 없습니다. (구형 HWP 3.0 또는 배포용 문서)');
+      }
+
+      const docEl = document.createElement('div');
+      docEl.className = 'doc-page';
+
+      const notice = document.createElement('div');
+      notice.className = 'fallback-notice';
+      notice.textContent = '※ 복합 양식 문서로 인해 본문 텍스트 우선 모드로 표시합니다.';
+      docEl.appendChild(notice);
+
+      for (const sec of sectionIndices) {
+        const raw = isCompressed ? pako.inflateRaw(sec.content) : sec.content;
+        const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+        let offset = 0;
+
+        while (offset + 4 <= raw.length) {
+          const header = view.getUint32(offset, true);
+          offset += 4;
+          const tagId = header & 0x3FF;
+          let size = (header >> 20) & 0xFFF;
+          if (size === 0xFFF) {
+            if (offset + 4 > raw.length) break;
+            size = view.getUint32(offset, true);
+            offset += 4;
+          }
+          if (offset + size > raw.length) break;
+
+          // HWPTAG_PARA_TEXT (67)
+          if (tagId === 67) {
+            let line = '';
+            for (let i = 0; i + 1 < size; i += 2) {
+              const code = view.getUint16(offset + i, true);
+              if (code === 10 || code === 13) {
+                line += '\n';
+              } else if (code < 32) {
+                if (![0, 24, 25, 26, 27, 28, 29, 30, 31].includes(code)) {
+                  i += 14; // 인라인/확장 컨트롤 8 WCHAR 스킵
+                }
+              } else {
+                line += String.fromCharCode(code);
+              }
+            }
+            if (line.trim() !== '') {
+              const pEl = document.createElement('p');
+              pEl.textContent = line;
+              docEl.appendChild(pEl);
+            }
+          }
+          offset += size;
+        }
+      }
+
+      viewerContent.appendChild(docEl);
+    }
+
     async function handleFile(file) {
       if (!file) return;
 
@@ -345,27 +454,35 @@
         const buffer = await file.arrayBuffer();
 
         if (ext === 'hwp') {
-          const Viewer = window.HwpViewer;
-          if (!Viewer) {
-            throw new Error('HWP 뷰어 엔진이 초기화되지 않았습니다.');
-          }
           const uint8 = new Uint8Array(buffer);
-          new Viewer(viewerContent, uint8, { type: 'array' });
+          let renderedByHwpJs = false;
+
+          if (typeof window.HwpViewer === 'function') {
+            try {
+              new window.HwpViewer(viewerContent, uint8, { type: 'array' });
+              if (viewerContent.textContent.trim().length > 0) {
+                renderedByHwpJs = true;
+              }
+            } catch (hwpErr) {
+              console.warn('hwp.js 렌더링 실패, 예비 파서로 전환:', hwpErr);
+              viewerContent.innerHTML = '';
+            }
+          }
+
+          if (!renderedByHwpJs) {
+            renderHwpFallback(uint8);
+          }
         } else {
           await renderHwpx(buffer);
         }
 
         viewerWrapper.style.display = 'block';
         setStatus('', '');
-
         requestAnimationFrame(() => fitToWidth());
       } catch (err) {
         console.error(err);
         emptyState.style.display = 'block';
-        setStatus(
-          'error',
-          `문서를 열 수 없습니다. 암호화·배포용 문서이거나 지원하지 않는 형식일 수 있습니다. (${err.message || '파싱 오류'})`
-        );
+        setStatus('error', `문서를 열 수 없습니다. (${err.message || '파싱 오류'})`);
       }
     }
 
