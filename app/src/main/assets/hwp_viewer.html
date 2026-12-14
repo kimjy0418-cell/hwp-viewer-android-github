@@ -30,8 +30,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      padding: 10px 12px;
+      gap: 6px;
+      padding: 8px 10px;
       background: var(--bar-bg);
       color: var(--bar-text);
       flex-shrink: 0;
@@ -42,7 +42,7 @@
     .left-group {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       min-width: 0;
       flex: 1;
     }
@@ -52,8 +52,8 @@
       color: #fff;
       border: none;
       border-radius: 6px;
-      padding: 7px 11px;
-      font-size: 13px;
+      padding: 7px 9px;
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
@@ -62,9 +62,10 @@
 
     .btn:active { opacity: 0.8; }
     .btn-primary { background: var(--accent); }
+    .btn-mode { background: #0f766e; }
 
     #file-name {
-      font-size: 13px;
+      font-size: 12px;
       color: #cbd5e1;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -74,13 +75,13 @@
     .zoom-group {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 3px;
       flex-shrink: 0;
     }
 
     #zoom-label {
-      font-size: 12px;
-      min-width: 42px;
+      font-size: 11px;
+      min-width: 38px;
       text-align: center;
       color: #e2e8f0;
     }
@@ -90,7 +91,7 @@
       overflow: auto;
       -webkit-overflow-scrolling: touch;
       position: relative;
-      padding: 16px 12px 48px;
+      padding: 14px 10px 48px;
     }
 
     #empty-state {
@@ -149,12 +150,12 @@
       display: inline-block;
     }
 
-    /* A4 용지 비율 문서 시트 */
+    /* 1) 양식 보기 모드 (A4 비율) */
     .doc-page {
       width: 794px;
       min-height: 1123px;
       background: #fff;
-      padding: 64px 58px;
+      padding: 58px 52px;
       box-shadow: 0 3px 14px rgba(0, 0, 0, 0.12);
       line-height: 1.65;
       font-size: 13.5px;
@@ -176,13 +177,12 @@
     .doc-page table {
       width: 100%;
       border-collapse: collapse;
-      table-layout: fixed;
       margin: 10px 0 14px;
       font-size: 12.5px;
     }
 
     .doc-page td, .doc-page th {
-      border: 1px solid #334155;
+      border: 1px solid #475569;
       padding: 6px 8px;
       vertical-align: middle;
       word-break: keep-all;
@@ -197,16 +197,43 @@
       margin-bottom: 0;
     }
 
+    /* 2) 모바일 텍스트 읽기 모드 (화면 폭 자동 맞춤) */
+    body.reflow-mode #viewer-wrapper {
+      width: 100% !important;
+      height: auto !important;
+    }
+
+    body.reflow-mode #viewer-content {
+      transform: none !important;
+      display: block;
+      width: 100%;
+    }
+
+    body.reflow-mode .doc-page {
+      width: 100%;
+      min-height: auto;
+      padding: 20px 16px;
+      font-size: 15px;
+      line-height: 1.75;
+    }
+
+    body.reflow-mode .doc-page table {
+      display: block;
+      overflow-x: auto;
+      font-size: 13.5px;
+    }
+
     input[type="file"] { display: none; }
   </style>
 </head>
 <body>
   <header>
     <div class="left-group">
-      <button class="btn btn-primary" id="open-btn">파일 열기</button>
+      <button class="btn btn-primary" id="open-btn">열기</button>
       <span id="file-name">선택된 파일 없음</span>
     </div>
     <div class="zoom-group">
+      <button class="btn btn-mode" id="mode-btn">텍스트보기</button>
       <button class="btn" id="zoom-out">−</button>
       <span id="zoom-label">100%</span>
       <button class="btn" id="zoom-in">+</button>
@@ -219,7 +246,7 @@
     <div id="status-bar"></div>
 
     <div id="empty-state">
-      <h2>한글 문서(.hwp / .hwpx) 열기 (v5)</h2>
+      <h2>한글 문서(.hwp / .hwpx) 열기 (v6)</h2>
       <p>여기를 터치하거나 파일을 선택하세요.<br />인터넷 없이 기기 내부에서 안전하게 열립니다.</p>
     </div>
 
@@ -235,6 +262,7 @@
   <script>
     const fileInput = document.getElementById('file-input');
     const openBtn = document.getElementById('open-btn');
+    const modeBtn = document.getElementById('mode-btn');
     const emptyState = document.getElementById('empty-state');
     const fileNameEl = document.getElementById('file-name');
     const statusBar = document.getElementById('status-bar');
@@ -246,6 +274,7 @@
     let currentScale = 1;
     let baseWidth = 794;
     let baseHeight = 1123;
+    let isReflowMode = false;
 
     function setStatus(type, msg) {
       statusBar.className = type || '';
@@ -253,6 +282,7 @@
     }
 
     function applyZoom(scale) {
+      if (isReflowMode) return;
       currentScale = Math.min(2.5, Math.max(0.25, scale));
       viewerContent.style.transform = `scale(${currentScale})`;
       viewerWrapper.style.width = `${Math.ceil(baseWidth * currentScale)}px`;
@@ -261,23 +291,35 @@
     }
 
     function fitToWidth() {
-      if (viewerWrapper.style.display === 'none') return;
+      if (viewerWrapper.style.display === 'none' || isReflowMode) return;
       viewerContent.style.transform = 'scale(1)';
       baseWidth = viewerContent.scrollWidth || 794;
       baseHeight = viewerContent.scrollHeight || 1123;
 
-      const availableWidth = viewport.clientWidth - 24;
+      const availableWidth = viewport.clientWidth - 20;
       const targetScale = Math.min(1, availableWidth / baseWidth);
       applyZoom(targetScale);
     }
 
-    function hasAncestorLocalName(el, name) {
+    modeBtn.addEventListener('click', () => {
+      isReflowMode = !isReflowMode;
+      document.body.classList.toggle('reflow-mode', isReflowMode);
+      modeBtn.textContent = isReflowMode ? '양식보기' : '텍스트보기';
+      if (isReflowMode) {
+        zoomLabel.textContent = '자동';
+      } else {
+        requestAnimationFrame(() => fitToWidth());
+      }
+    });
+
+    // XML 네임스페이스 안전 탐색 헬퍼
+    function closestLocalName(el, localName) {
       let cur = el.parentElement;
       while (cur) {
-        if (cur.localName === name) return true;
+        if (cur.localName === localName) return cur;
         cur = cur.parentElement;
       }
-      return false;
+      return null;
     }
 
     function buildStyledParagraph(text, style = {}) {
@@ -296,24 +338,28 @@
     }
 
     // ==========================================
-    // 1. HWPX(OWPML) 표·셀병합·줄바꿈 정밀 파서
+    // 1. HWPX(OWPML) 표·본문 파서 (네임스페이스 버그 수정)
     // ==========================================
     function renderHwpxTable(tbl, paraAlignMap, charStyleMap) {
       const tableEl = document.createElement('table');
       const rows = Array.from(tbl.getElementsByTagNameNS('*', 'tr')).filter(
-        (tr) => tr.parentElement === tbl
+        (tr) => closestLocalName(tr, 'tbl') === tbl
       );
 
       for (const tr of rows) {
         const trEl = document.createElement('tr');
         const cells = Array.from(tr.getElementsByTagNameNS('*', 'tc')).filter(
-          (tc) => tc.parentElement === tr
+          (tc) => closestLocalName(tc, 'tr') === tr
         );
 
         let totalRowWidth = 0;
         const cellInfos = cells.map((tc) => {
-          const spanEl = tc.getElementsByTagNameNS('*', 'cellSpan')[0];
-          const szEl = tc.getElementsByTagNameNS('*', 'cellSz')[0];
+          const spanEl = Array.from(tc.getElementsByTagNameNS('*', 'cellSpan')).find(
+            (el) => closestLocalName(el, 'tc') === tc
+          );
+          const szEl = Array.from(tc.getElementsByTagNameNS('*', 'cellSz')).find(
+            (el) => closestLocalName(el, 'tc') === tc
+          );
           const colSpan = spanEl ? parseInt(spanEl.getAttribute('colSpan') || '1', 10) : 1;
           const rowSpan = spanEl ? parseInt(spanEl.getAttribute('rowSpan') || '1', 10) : 1;
           const width = szEl ? parseInt(szEl.getAttribute('width') || '0', 10) : 0;
@@ -330,24 +376,26 @@
           }
 
           const cellParas = Array.from(info.tc.getElementsByTagNameNS('*', 'p')).filter(
-            (p) => !hasAncestorLocalName(p, 'tbl') || p.closest('tbl') === tbl
+            (p) => closestLocalName(p, 'tc') === info.tc
           );
 
           for (const cp of cellParas) {
             const nestedTables = Array.from(cp.getElementsByTagNameNS('*', 'tbl')).filter(
-              (nt) => nt.closest('tc') === info.tc
+              (nt) => closestLocalName(nt, 'p') === cp
             );
             for (const nt of nestedTables) {
               tdEl.appendChild(renderHwpxTable(nt, paraAlignMap, charStyleMap));
             }
 
             const texts = Array.from(cp.getElementsByTagNameNS('*', 't'))
-              .filter((t) => t.closest('tc') === info.tc)
+              .filter((t) => closestLocalName(t, 'p') === cp)
               .map((t) => t.textContent)
               .join('');
 
             const pPrId = cp.getAttribute('paraPrIDRef');
-            const firstRun = cp.getElementsByTagNameNS('*', 'run')[0];
+            const firstRun = Array.from(cp.getElementsByTagNameNS('*', 'run')).find(
+              (r) => closestLocalName(r, 'p') === cp
+            );
             const cPrId = firstRun ? firstRun.getAttribute('charPrIDRef') : null;
             const cStyle = (cPrId && charStyleMap[cPrId]) || {};
             const align = (pPrId && paraAlignMap[pPrId]) || 'left';
@@ -371,7 +419,6 @@
       const zip = await JSZipLib.loadAsync(arrayBuffer);
       const parser = new DOMParser();
 
-      // header.xml에서 정렬 및 글자 스타일 읽기
       const paraAlignMap = {};
       const charStyleMap = {};
       const headerKey = Object.keys(zip.files).find((n) => /Contents[\/\\]header\.xml$/i.test(n));
@@ -416,22 +463,24 @@
 
         const paragraphs = xmlDoc.getElementsByTagNameNS('*', 'p');
         for (const p of paragraphs) {
-          if (hasAncestorLocalName(p, 'tbl')) continue;
+          if (closestLocalName(p, 'tbl')) continue;
 
           const tables = Array.from(p.getElementsByTagNameNS('*', 'tbl')).filter(
-            (tbl) => !hasAncestorLocalName(tbl, 'tbl')
+            (tbl) => closestLocalName(tbl, 'p') === p
           );
           for (const tbl of tables) {
             docEl.appendChild(renderHwpxTable(tbl, paraAlignMap, charStyleMap));
           }
 
           const texts = Array.from(p.getElementsByTagNameNS('*', 't'))
-            .filter((t) => !hasAncestorLocalName(t, 'tbl'))
+            .filter((t) => closestLocalName(t, 'p') === p)
             .map((t) => t.textContent)
             .join('');
 
           const pPrId = p.getAttribute('paraPrIDRef');
-          const firstRun = p.getElementsByTagNameNS('*', 'run')[0];
+          const firstRun = Array.from(p.getElementsByTagNameNS('*', 'run')).find(
+            (r) => closestLocalName(r, 'p') === p
+          );
           const cPrId = firstRun ? firstRun.getAttribute('charPrIDRef') : null;
           const cStyle = (cPrId && charStyleMap[cPrId]) || {};
           const align = (pPrId && paraAlignMap[pPrId]) || 'left';
@@ -444,7 +493,7 @@
     }
 
     // ==========================================
-    // 2. HWP 5.0 바이너리 표·정렬·서식 정밀 파서
+    // 2. HWP 5.0 바이너리 파서 (행별 셀 개수 기반 안전 렌더링)
     // ==========================================
     function iterateRecords(raw, callback) {
       const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
@@ -494,39 +543,20 @@
       const tableEl = document.createElement('table');
       if (!tbl.cells || tbl.cells.length === 0) return tableEl;
 
-      const rowCount = tbl.rows || 1;
       const colCount = tbl.cols || 1;
-      const hasValidCoords = tbl.cells.every(
-        (c) => c.rowAddr >= 0 && c.rowAddr < rowCount && c.colAddr >= 0 && c.colAddr < colCount
-      );
+      const sumRowSizes = tbl.rowSizes.reduce((a, b) => a + b, 0);
 
-      // 열별 기준 너비 계산
-      const colWidths = new Array(colCount).fill(0);
-      if (hasValidCoords) {
-        for (const c of tbl.cells) {
-          if (c.colSpan === 1 && c.width > 0) {
-            colWidths[c.colAddr] = c.width;
-          }
-        }
-      }
-      const totalWidth = colWidths.reduce((a, b) => a + b, 0);
-
-      if (hasValidCoords) {
-        const grid = Array.from({ length: rowCount }, () => new Array(colCount).fill(null));
-        for (const c of tbl.cells) {
-          grid[c.rowAddr][c.colAddr] = c;
-        }
-
-        for (let r = 0; r < rowCount; r++) {
+      // HWPTAG_TABLE의 행별 셀 개수(rowSizes)가 일치하면 정확히 행 단위로 분할
+      if (tbl.rowSizes.length > 0 && sumRowSizes === tbl.cells.length) {
+        let idx = 0;
+        for (const countInRow of tbl.rowSizes) {
           const trEl = document.createElement('tr');
-          for (let c = 0; c < colCount; c++) {
-            const cell = grid[r][c];
-            if (!cell) continue;
+          for (let c = 0; c < countInRow && idx < tbl.cells.length; c++, idx++) {
+            const cell = tbl.cells[idx];
             const tdEl = document.createElement('td');
-            if (cell.colSpan > 1) tdEl.colSpan = cell.colSpan;
-            if (cell.rowSpan > 1) tdEl.rowSpan = cell.rowSpan;
-            if (totalWidth > 0 && cell.width > 0) {
-              tdEl.style.width = `${((cell.width / totalWidth) * 100).toFixed(1)}%`;
+            // 병합 없는 단일 행에서 칸 수가 cols보다 적을 때 균등 분배
+            if (countInRow === 1 && colCount > 1) {
+              tdEl.colSpan = colCount;
             }
             for (const item of cell.items) {
               tdEl.appendChild(item);
@@ -536,7 +566,6 @@
           tableEl.appendChild(trEl);
         }
       } else {
-        // 좌표 매핑 불가 시 열 개수 기준 순차 배치
         for (let i = 0; i < tbl.cells.length; i += colCount) {
           const trEl = document.createElement('tr');
           for (let j = 0; j < colCount && i + j < tbl.cells.length; j++) {
@@ -591,7 +620,6 @@
         throw new Error('본문 스트림(BodyText)을 찾을 수 없습니다.');
       }
 
-      // DocInfo에서 문단 정렬과 글자 크기/굵기 읽기
       const charShapes = [];
       const paraShapes = [];
       if (docInfoRaw) {
@@ -642,13 +670,13 @@
 
           // 71: HWPTAG_CTRL_HEADER ('tbl ')
           if (tagId === 71 && size >= 4) {
-            const c0 = String.fromCharCode(view.getUint8(offset));
-            const c1 = String.fromCharCode(view.getUint8(offset + 1));
-            const c2 = String.fromCharCode(view.getUint8(offset + 2));
-            const c3 = String.fromCharCode(view.getUint8(offset + 3));
-            const ctrlId = c0 + c1 + c2 + c3;
+            const ctrlId =
+              String.fromCharCode(view.getUint8(offset)) +
+              String.fromCharCode(view.getUint8(offset + 1)) +
+              String.fromCharCode(view.getUint8(offset + 2)) +
+              String.fromCharCode(view.getUint8(offset + 3));
             if (ctrlId === ' lbt' || ctrlId === 'tbl ') {
-              tableStack.push({ level, rows: 1, cols: 1, cells: [], currentCell: null });
+              tableStack.push({ level, rows: 1, cols: 1, rowSizes: [], cells: [], currentCell: null });
             }
             return;
           }
@@ -657,25 +685,22 @@
 
           // 77: HWPTAG_TABLE
           if (activeTbl && tagId === 77 && level === activeTbl.level + 1 && size >= 8) {
-            activeTbl.rows = view.getUint16(offset + 4, true) || 1;
-            activeTbl.cols = view.getUint16(offset + 6, true) || 1;
+            const rows = view.getUint16(offset + 4, true) || 1;
+            const cols = view.getUint16(offset + 6, true) || 1;
+            activeTbl.rows = rows;
+            activeTbl.cols = cols;
+            activeTbl.rowSizes = [];
+            if (size >= 18 + rows * 2) {
+              for (let r = 0; r < rows; r++) {
+                activeTbl.rowSizes.push(view.getUint16(offset + 18 + r * 2, true));
+              }
+            }
             return;
           }
 
           // 72: HWPTAG_LIST_HEADER (표 셀 시작)
           if (activeTbl && tagId === 72 && level === activeTbl.level + 1) {
-            let cell = { colAddr: -1, rowAddr: -1, colSpan: 1, rowSpan: 1, width: 0, items: [] };
-            if (size >= 32) {
-              const base = offset + size - 26;
-              const colAddr = view.getUint16(base, true);
-              const rowAddr = view.getUint16(base + 2, true);
-              const colSpan = view.getUint16(base + 4, true) || 1;
-              const rowSpan = view.getUint16(base + 6, true) || 1;
-              const width = view.getUint32(base + 8, true);
-              if (rowAddr < activeTbl.rows && colAddr < activeTbl.cols) {
-                cell = { colAddr, rowAddr, colSpan, rowSpan, width, items: [] };
-              }
-            }
+            const cell = { items: [] };
             activeTbl.cells.push(cell);
             activeTbl.currentCell = cell;
             return;
