@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes" />
+  <title>모바일 한글(.hwp / .hwpx) 뷰어</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --bar-bg: #1e293b;
+      --bar-text: #f8fafc;
+      --accent: #3b82f6;
+      --border: #cbd5e1;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+      background: var(--bg);
+      color: #0f172a;
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      background: var(--bar-bg);
+      color: var(--bar-text);
+      flex-shrink: 0;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+      z-index: 10;
+    }
+
+    .left-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .btn {
+      background: #334155;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 7px 11px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      touch-action: manipulation;
+    }
+
+    .btn:active { opacity: 0.8; }
+    .btn-primary { background: var(--accent); }
+
+    #file-name {
+      font-size: 13px;
+      color: #cbd5e1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .zoom-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    #zoom-label {
+      font-size: 12px;
+      min-width: 42px;
+      text-align: center;
+      color: #e2e8f0;
+    }
+
+    main {
+      flex: 1;
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+      position: relative;
+      padding: 16px 12px 40px;
+    }
+
+    #empty-state {
+      max-width: 420px;
+      margin: 48px auto;
+      padding: 36px 20px;
+      background: #fff;
+      border: 2px dashed var(--border);
+      border-radius: 14px;
+      text-align: center;
+      cursor: pointer;
+    }
+
+    #empty-state.dragover {
+      border-color: var(--accent);
+      background: #eff6ff;
+    }
+
+    #empty-state h2 {
+      margin: 0 0 8px;
+      font-size: 17px;
+    }
+
+    #empty-state p {
+      margin: 0;
+      font-size: 13px;
+      color: #64748b;
+      line-height: 1.5;
+    }
+
+    #status-bar {
+      display: none;
+      max-width: 520px;
+      margin: 12px auto;
+      padding: 12px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    #status-bar.info {
+      display: block;
+      background: #dbeafe;
+      color: #1e40af;
+    }
+
+    #status-bar.error {
+      display: block;
+      background: #fee2e2;
+      color: #991b1b;
+    }
+
+    #viewer-wrapper {
+      display: none;
+      margin: 0 auto;
+      position: relative;
+    }
+
+    #viewer-content {
+      transform-origin: top left;
+      display: inline-block;
+    }
+
+    .hwpx-doc {
+      width: 794px;
+      background: #fff;
+      padding: 56px 52px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+      line-height: 1.7;
+      font-size: 14px;
+      color: #111;
+    }
+
+    .hwpx-doc p {
+      margin: 0 0 8px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .hwpx-doc table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0;
+      font-size: 13px;
+    }
+
+    .hwpx-doc td, .hwpx-doc th {
+      border: 1px solid #94a3b8;
+      padding: 6px 8px;
+      vertical-align: top;
+    }
+
+    input[type="file"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="left-group">
+      <button class="btn btn-primary" id="open-btn">파일 열기</button>
+      <span id="file-name">선택된 파일 없음</span>
+    </div>
+    <div class="zoom-group">
+      <button class="btn" id="zoom-out">−</button>
+      <span id="zoom-label">100%</span>
+      <button class="btn" id="zoom-in">+</button>
+      <button class="btn" id="zoom-fit">맞춤</button>
+    </div>
+    <input type="file" id="file-input" accept=".hwp,.hwpx" />
+  </header>
+
+  <main id="viewport">
+    <div id="status-bar"></div>
+
+    <div id="empty-state">
+      <h2>한글 문서(.hwp / .hwpx) 열기</h2>
+      <p>여기를 터치하거나 파일을 선택하세요.<br />인터넷 없이 기기 내부에서 안전하게 열립니다.</p>
+    </div>
+
+    <div id="viewer-wrapper">
+      <div id="viewer-content"></div>
+    </div>
+  </main>
+
+  <!-- GitHub Actions 빌드 시 자동 생성되는 로컬 오프라인 번들 -->
+  <script src="./hwp_bundle.js"></script>
+
+  <script>
+    const Viewer = window.HwpViewer;
+    const JSZip = window.JSZip;
+
+    const fileInput = document.getElementById('file-input');
+    const openBtn = document.getElementById('open-btn');
+    const emptyState = document.getElementById('empty-state');
+    const fileNameEl = document.getElementById('file-name');
+    const statusBar = document.getElementById('status-bar');
+    const viewport = document.getElementById('viewport');
+    const viewerWrapper = document.getElementById('viewer-wrapper');
+    const viewerContent = document.getElementById('viewer-content');
+    const zoomLabel = document.getElementById('zoom-label');
+
+    let currentScale = 1;
+    let baseWidth = 794;
+    let baseHeight = 1123;
+
+    function setStatus(type, msg) {
+      statusBar.className = type || '';
+      statusBar.textContent = msg || '';
+    }
+
+    function applyZoom(scale) {
+      currentScale = Math.min(2.5, Math.max(0.25, scale));
+      viewerContent.style.transform = `scale(${currentScale})`;
+      viewerWrapper.style.width = `${Math.ceil(baseWidth * currentScale)}px`;
+      viewerWrapper.style.height = `${Math.ceil(baseHeight * currentScale)}px`;
+      zoomLabel.textContent = `${Math.round(currentScale * 100)}%`;
+    }
+
+    function fitToWidth() {
+      if (viewerWrapper.style.display === 'none') return;
+      viewerContent.style.transform = 'scale(1)';
+      baseWidth = viewerContent.scrollWidth || 794;
+      baseHeight = viewerContent.scrollHeight || 1123;
+
+      const availableWidth = viewport.clientWidth - 24;
+      const targetScale = Math.min(1, availableWidth / baseWidth);
+      applyZoom(targetScale);
+    }
+
+    async function renderHwpx(arrayBuffer) {
+      const zip = await JSZip.loadAsync(arrayBuffer);
+      const sectionFiles = Object.keys(zip.files)
+        .filter((name) => /^Contents\/section\d+\.xml$/i.test(name))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+      if (sectionFiles.length === 0) {
+        throw new Error('HWPX 내부에서 본문 섹션(section XML)을 찾을 수 없습니다.');
+      }
+
+      const docEl = document.createElement('div');
+      docEl.className = 'hwpx-doc';
+      const parser = new DOMParser();
+
+      for (const path of sectionFiles) {
+        const xmlText = await zip.files[path].async('string');
+        const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
+
+        const paragraphs = xmlDoc.getElementsByTagNameNS('*', 'p');
+        for (const p of paragraphs) {
+          if (p.closest && p.closest('tbl')) continue;
+
+          const tables = p.getElementsByTagNameNS('*', 'tbl');
+          if (tables.length > 0) {
+            for (const tbl of tables) {
+              const tableEl = document.createElement('table');
+              const rows = tbl.getElementsByTagNameNS('*', 'tr');
+              for (const tr of rows) {
+                const trEl = document.createElement('tr');
+                const cells = tr.getElementsByTagNameNS('*', 'tc');
+                for (const tc of cells) {
+                  const tdEl = document.createElement('td');
+                  const cellTexts = Array.from(tc.getElementsByTagNameNS('*', 't'))
+                    .map((t) => t.textContent)
+                    .join('');
+                  tdEl.textContent = cellTexts;
+                  trEl.appendChild(tdEl);
+                }
+                tableEl.appendChild(trEl);
+              }
+              docEl.appendChild(tableEl);
+            }
+          }
+
+          const texts = Array.from(p.getElementsByTagNameNS('*', 't'))
+            .filter((t) => !t.closest || !t.closest('tbl'))
+            .map((t) => t.textContent)
+            .join('');
+
+          if (texts.trim() !== '') {
+            const pEl = document.createElement('p');
+            pEl.textContent = texts;
+            docEl.appendChild(pEl);
+          }
+        }
+      }
+
+      viewerContent.appendChild(docEl);
+    }
+
+    async function handleFile(file) {
+      if (!file) return;
+
+      const ext = file.name.split('.').pop().toLowerCase();
+      if (ext !== 'hwp' && ext !== 'hwpx') {
+        setStatus('error', '지원하지 않는 파일 형식입니다. (.hwp 또는 .hwpx 파일만 가능)');
+        return;
+      }
+
+      fileNameEl.textContent = file.name;
+      setStatus('info', '문서를 불러오는 중입니다...');
+      viewerContent.innerHTML = '';
+      emptyState.style.display = 'none';
+      viewerWrapper.style.display = 'none';
+
+      try {
+        const buffer = await file.arrayBuffer();
+
+        if (ext === 'hwp') {
+          const uint8 = new Uint8Array(buffer);
+          new Viewer(viewerContent, uint8, { type: 'array' });
+        } else {
+          await renderHwpx(buffer);
+        }
+
+        viewerWrapper.style.display = 'block';
+        setStatus('', '');
+
+        requestAnimationFrame(() => fitToWidth());
+      } catch (err) {
+        console.error(err);
+        emptyState.style.display = 'block';
+        setStatus(
+          'error',
+          `문서를 열 수 없습니다. 암호화·배포용 문서이거나 지원하지 않는 구버전(HWP 3.0)일 수 있습니다. (${err.message || '파싱 오류'})`
+        );
+      }
+    }
+
+    openBtn.addEventListener('click', () => fileInput.click());
+    emptyState.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files[0]) handleFile(e.target.files[0]);
+      fileInput.value = '';
+    });
+
+    document.getElementById('zoom-in').addEventListener('click', () => applyZoom(currentScale + 0.15));
+    document.getElementById('zoom-out').addEventListener('click', () => applyZoom(currentScale - 0.15));
+    document.getElementById('zoom-fit').addEventListener('click', fitToWidth);
+    window.addEventListener('resize', () => fitToWidth());
+
+    // 안드로이드 네이티브(MainActivity)에서 파일 데이터 수신
+    window.loadHwpFromBase64 = async (fileName, base64) => {
+      try {
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const file = new File([bytes], fileName);
+        await handleFile(file);
+      } catch (e) {
+        setStatus('error', '외부 앱에서 파일을 불러오는 중 오류가 발생했습니다.');
+      }
+    };
+  </script>
+</body>
+</html>
