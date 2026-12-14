@@ -150,20 +150,20 @@
       display: inline-block;
     }
 
-    /* 1) 양식 보기 모드 (A4 비율) */
+    /* A4 용지 비율 문서 시트 */
     .doc-page {
       width: 794px;
       min-height: 1123px;
       background: #fff;
-      padding: 58px 52px;
+      padding: 58px 54px;
       box-shadow: 0 3px 14px rgba(0, 0, 0, 0.12);
-      line-height: 1.65;
+      line-height: 1.6;
       font-size: 13.5px;
       color: #111;
     }
 
     .doc-page p {
-      margin: 0 0 6px;
+      margin: 0 0 5px;
       white-space: pre-wrap;
       word-break: keep-all;
       overflow-wrap: break-word;
@@ -174,30 +174,38 @@
       margin: 0;
     }
 
+    .doc-page hr.hwp-divider {
+      border: none;
+      border-top: 2px solid #1e293b;
+      margin: 8px 0 12px;
+    }
+
     .doc-page table {
       width: 100%;
       border-collapse: collapse;
-      margin: 10px 0 14px;
+      table-layout: fixed;
+      margin: 6px 0 10px;
       font-size: 12.5px;
     }
 
     .doc-page td, .doc-page th {
-      border: 1px solid #475569;
-      padding: 6px 8px;
+      border: 1px solid #1e293b;
+      padding: 4px 6px;
       vertical-align: middle;
       word-break: keep-all;
       overflow-wrap: break-word;
     }
 
     .doc-page td p, .doc-page th p {
-      margin: 0 0 3px;
+      margin: 0 0 2px;
+      line-height: 1.45;
     }
 
     .doc-page td p:last-child, .doc-page th p:last-child {
       margin-bottom: 0;
     }
 
-    /* 2) 모바일 텍스트 읽기 모드 (화면 폭 자동 맞춤) */
+    /* 모바일 텍스트 읽기 모드 */
     body.reflow-mode #viewer-wrapper {
       width: 100% !important;
       height: auto !important;
@@ -220,6 +228,7 @@
     body.reflow-mode .doc-page table {
       display: block;
       overflow-x: auto;
+      table-layout: auto;
       font-size: 13.5px;
     }
 
@@ -246,7 +255,7 @@
     <div id="status-bar"></div>
 
     <div id="empty-state">
-      <h2>한글 문서(.hwp / .hwpx) 열기 (v6)</h2>
+      <h2>한글 문서(.hwp / .hwpx) 열기 (v7)</h2>
       <p>여기를 터치하거나 파일을 선택하세요.<br />인터넷 없이 기기 내부에서 안전하게 열립니다.</p>
     </div>
 
@@ -312,7 +321,6 @@
       }
     });
 
-    // XML 네임스페이스 안전 탐색 헬퍼
     function closestLocalName(el, localName) {
       let cur = el.parentElement;
       while (cur) {
@@ -322,23 +330,55 @@
       return null;
     }
 
+    function isPuaDividerLine(text) {
+      const trimmed = text.replace(/\s+/g, '');
+      if (trimmed.length < 4) return false;
+      let puaCount = 0;
+      for (let i = 0; i < trimmed.length; i++) {
+        const code = trimmed.charCodeAt(i);
+        if ((code >= 0xE000 && code <= 0xF8FF) || code === 0x25A1 || code === 0x25AE) {
+          puaCount++;
+        }
+      }
+      return puaCount / trimmed.length >= 0.7;
+    }
+
     function buildStyledParagraph(text, style = {}) {
-      const pEl = document.createElement('p');
       if (!text || text.trim() === '') {
+        const pEl = document.createElement('p');
         pEl.className = 'empty-line';
         return pEl;
       }
+
+      if (isPuaDividerLine(text)) {
+        const hr = document.createElement('hr');
+        hr.className = 'hwp-divider';
+        return hr;
+      }
+
+      const pEl = document.createElement('p');
       pEl.textContent = text;
-      if (style.align) pEl.style.textAlign = style.align;
+
+      if (style.align === 'distribute') {
+        pEl.style.textAlign = 'center';
+        if (text.trim().length <= 15) {
+          pEl.style.letterSpacing = '0.18em';
+        }
+      } else if (style.align) {
+        pEl.style.textAlign = style.align;
+      }
+
       if (style.sizePt && style.sizePt >= 8 && style.sizePt <= 48) {
         pEl.style.fontSize = `${Math.round(style.sizePt * 1.33)}px`;
       }
-      if (style.bold) pEl.style.fontWeight = '700';
+      if (style.bold) {
+        pEl.style.fontWeight = '700';
+      }
       return pEl;
     }
 
     // ==========================================
-    // 1. HWPX(OWPML) 표·본문 파서 (네임스페이스 버그 수정)
+    // 1. HWPX(OWPML) 표·본문 파서
     // ==========================================
     function renderHwpxTable(tbl, paraAlignMap, charStyleMap) {
       const tableEl = document.createElement('table');
@@ -432,7 +472,11 @@
           const horz = alignEl ? (alignEl.getAttribute('horizontal') || '').toUpperCase() : '';
           if (id) {
             paraAlignMap[id] =
-              horz === 'CENTER' ? 'center' : horz === 'RIGHT' ? 'right' : horz === 'JUSTIFY' ? 'justify' : 'left';
+              horz === 'CENTER' ? 'center'
+              : horz === 'RIGHT' ? 'right'
+              : horz === 'DISTRIBUTE' ? 'distribute'
+              : horz === 'JUSTIFY' ? 'justify'
+              : 'left';
           }
         }
 
@@ -493,7 +537,7 @@
     }
 
     // ==========================================
-    // 2. HWP 5.0 바이너리 파서 (행별 셀 개수 기반 안전 렌더링)
+    // 2. HWP 5.0 바이너리 정밀 파서 (병합·비율·테두리 복원)
     // ==========================================
     function iterateRecords(raw, callback) {
       const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
@@ -539,14 +583,147 @@
       return line;
     }
 
-    function renderHwpTableModel(tbl) {
+    function parseTableCellHeader(view, offset, size, maxRows, maxCols) {
+      const candidates = [];
+      if (size >= 32) candidates.push(offset + 6);
+      if (size >= 34) candidates.push(offset + 8);
+
+      for (const base of candidates) {
+        const colAddr = view.getUint16(base, true);
+        const rowAddr = view.getUint16(base + 2, true);
+        const colSpan = view.getUint16(base + 4, true);
+        const rowSpan = view.getUint16(base + 6, true);
+        const width = view.getUint32(base + 8, true);
+        const height = view.getUint32(base + 12, true);
+        const borderFillIDRef = view.getUint16(base + 24, true);
+
+        if (
+          colAddr < maxCols &&
+          rowAddr < maxRows &&
+          colSpan >= 1 &&
+          colAddr + colSpan <= maxCols &&
+          rowSpan >= 1 &&
+          rowAddr + rowSpan <= maxRows &&
+          width > 0
+        ) {
+          return {
+            valid: true,
+            colAddr,
+            rowAddr,
+            colSpan,
+            rowSpan,
+            width,
+            height,
+            borderFillIDRef,
+            items: []
+          };
+        }
+      }
+
+      return {
+        valid: false,
+        colAddr: -1,
+        rowAddr: -1,
+        colSpan: 1,
+        rowSpan: 1,
+        width: 0,
+        height: 0,
+        borderFillIDRef: 0,
+        items: []
+      };
+    }
+
+    function applyCellBorderStyle(tdEl, borderFill) {
+      if (!borderFill) return;
+      if (borderFill.left === 0) tdEl.style.borderLeft = 'none';
+      if (borderFill.right === 0) tdEl.style.borderRight = 'none';
+      if (borderFill.top === 0) tdEl.style.borderTop = 'none';
+      if (borderFill.bottom === 0) tdEl.style.borderBottom = 'none';
+    }
+
+    function renderHwpTableModel(tbl, borderFills) {
       const tableEl = document.createElement('table');
       if (!tbl.cells || tbl.cells.length === 0) return tableEl;
 
+      const rowCount = tbl.rows || 1;
       const colCount = tbl.cols || 1;
-      const sumRowSizes = tbl.rowSizes.reduce((a, b) => a + b, 0);
+      const allValid = tbl.cells.every((c) => c.valid);
 
-      // HWPTAG_TABLE의 행별 셀 개수(rowSizes)가 일치하면 정확히 행 단위로 분할
+      if (allValid) {
+        // 열별 기준 너비 계산 및 <colgroup> 생성
+        const colWidths = new Array(colCount).fill(0);
+        for (const c of tbl.cells) {
+          if (c.colSpan === 1 && c.width > 0) {
+            colWidths[c.colAddr] = c.width;
+          }
+        }
+        for (const c of tbl.cells) {
+          if (c.colSpan > 1 && c.width > 0) {
+            let knownSum = 0;
+            const unknownCols = [];
+            for (let k = c.colAddr; k < c.colAddr + c.colSpan; k++) {
+              if (colWidths[k] > 0) knownSum += colWidths[k];
+              else unknownCols.push(k);
+            }
+            if (unknownCols.length > 0) {
+              const share = Math.max(100, Math.floor((c.width - knownSum) / unknownCols.length));
+              for (const k of unknownCols) colWidths[k] = share;
+            }
+          }
+        }
+        const totalWidth = colWidths.reduce((a, b) => a + b, 0);
+        if (totalWidth > 0) {
+          const colgroup = document.createElement('colgroup');
+          for (let c = 0; c < colCount; c++) {
+            const colEl = document.createElement('col');
+            const pct = colWidths[c] > 0 ? (colWidths[c] / totalWidth) * 100 : 100 / colCount;
+            colEl.style.width = `${pct.toFixed(2)}%`;
+            colgroup.appendChild(colEl);
+          }
+          tableEl.appendChild(colgroup);
+        }
+
+        const cellMap = Array.from({ length: rowCount }, () => new Array(colCount).fill(null));
+        const occupied = Array.from({ length: rowCount }, () => new Array(colCount).fill(false));
+        for (const c of tbl.cells) {
+          cellMap[c.rowAddr][c.colAddr] = c;
+        }
+
+        for (let r = 0; r < rowCount; r++) {
+          const trEl = document.createElement('tr');
+          for (let c = 0; c < colCount; c++) {
+            if (occupied[r][c]) continue;
+            const cell = cellMap[r][c];
+            if (cell) {
+              for (let dr = 0; dr < cell.rowSpan && r + dr < rowCount; dr++) {
+                for (let dc = 0; dc < cell.colSpan && c + dc < colCount; dc++) {
+                  occupied[r + dr][c + dc] = true;
+                }
+              }
+              const tdEl = document.createElement('td');
+              if (cell.colSpan > 1) tdEl.colSpan = cell.colSpan;
+              if (cell.rowSpan > 1) tdEl.rowSpan = cell.rowSpan;
+              if (cell.height > 0 && cell.rowSpan === 1) {
+                tdEl.style.height = `${Math.max(20, Math.round(cell.height / 75))}px`;
+              }
+              applyCellBorderStyle(tdEl, borderFills[cell.borderFillIDRef]);
+              for (const item of cell.items) {
+                tdEl.appendChild(item);
+              }
+              trEl.appendChild(tdEl);
+            } else {
+              occupied[r][c] = true;
+              const tdEl = document.createElement('td');
+              trEl.appendChild(tdEl);
+            }
+          }
+          tableEl.appendChild(trEl);
+        }
+        return tableEl;
+      }
+
+      // 좌표 해석 불가 시 행별 셀 개수 폴백
+      const sumRowSizes = tbl.rowSizes.reduce((a, b) => a + b, 0);
       if (tbl.rowSizes.length > 0 && sumRowSizes === tbl.cells.length) {
         let idx = 0;
         for (const countInRow of tbl.rowSizes) {
@@ -554,13 +731,9 @@
           for (let c = 0; c < countInRow && idx < tbl.cells.length; c++, idx++) {
             const cell = tbl.cells[idx];
             const tdEl = document.createElement('td');
-            // 병합 없는 단일 행에서 칸 수가 cols보다 적을 때 균등 분배
-            if (countInRow === 1 && colCount > 1) {
-              tdEl.colSpan = colCount;
-            }
-            for (const item of cell.items) {
-              tdEl.appendChild(item);
-            }
+            if (countInRow === 1 && colCount > 1) tdEl.colSpan = colCount;
+            applyCellBorderStyle(tdEl, borderFills[cell.borderFillIDRef]);
+            for (const item of cell.items) tdEl.appendChild(item);
             trEl.appendChild(tdEl);
           }
           tableEl.appendChild(trEl);
@@ -571,9 +744,7 @@
           for (let j = 0; j < colCount && i + j < tbl.cells.length; j++) {
             const cell = tbl.cells[i + j];
             const tdEl = document.createElement('td');
-            for (const item of cell.items) {
-              tdEl.appendChild(item);
-            }
+            for (const item of cell.items) tdEl.appendChild(item);
             trEl.appendChild(tdEl);
           }
           tableEl.appendChild(trEl);
@@ -620,13 +791,22 @@
         throw new Error('본문 스트림(BodyText)을 찾을 수 없습니다.');
       }
 
+      const borderFills = [null]; // 1-based index
       const charShapes = [];
       const paraShapes = [];
+
       if (docInfoRaw) {
         try {
           const dRaw = isCompressed ? pako.inflateRaw(docInfoRaw) : docInfoRaw;
           iterateRecords(dRaw, (tagId, level, offset, size, view) => {
-            if (tagId === 21 && size >= 50) {
+            if (tagId === 20 && size >= 26) {
+              borderFills.push({
+                left: view.getUint8(offset + 2),
+                right: view.getUint8(offset + 8),
+                top: view.getUint8(offset + 14),
+                bottom: view.getUint8(offset + 20)
+              });
+            } else if (tagId === 21 && size >= 50) {
               const baseSize = view.getInt32(offset + 42, true);
               const attr = view.getUint32(offset + 46, true);
               charShapes.push({ sizePt: baseSize / 100, bold: (attr & 0x02) !== 0 });
@@ -634,7 +814,11 @@
               const prop1 = view.getUint32(offset, true);
               const alignCode = (prop1 >> 2) & 0x07;
               const align =
-                alignCode === 3 ? 'center' : alignCode === 2 ? 'right' : alignCode === 0 ? 'justify' : 'left';
+                alignCode === 3 ? 'center'
+                : alignCode === 2 ? 'right'
+                : alignCode === 4 ? 'distribute'
+                : alignCode === 0 ? 'justify'
+                : 'left';
               paraShapes.push({ align });
             }
           });
@@ -655,7 +839,7 @@
         const flushCompletedTables = (currentLevel) => {
           while (tableStack.length > 0 && currentLevel <= tableStack[tableStack.length - 1].level) {
             const finished = tableStack.pop();
-            const tableDom = renderHwpTableModel(finished);
+            const tableDom = renderHwpTableModel(finished, borderFills);
             if (tableStack.length > 0) {
               const parentTbl = tableStack[tableStack.length - 1];
               if (parentTbl.currentCell) parentTbl.currentCell.items.push(tableDom);
@@ -700,7 +884,7 @@
 
           // 72: HWPTAG_LIST_HEADER (표 셀 시작)
           if (activeTbl && tagId === 72 && level === activeTbl.level + 1) {
-            const cell = { items: [] };
+            const cell = parseTableCellHeader(view, offset, size, activeTbl.rows, activeTbl.cols);
             activeTbl.cells.push(cell);
             activeTbl.currentCell = cell;
             return;
@@ -716,8 +900,16 @@
 
           // 68: HWPTAG_PARA_CHAR_SHAPE
           if (tagId === 68 && size >= 8) {
-            const cShapeId = view.getUint32(offset + 4, true);
-            if (charShapes[cShapeId]) curCharStyle = charShapes[cShapeId];
+            const pairCount = Math.floor(size / 8);
+            let bestStyle = null;
+            for (let k = 0; k < pairCount; k++) {
+              const cShapeId = view.getUint32(offset + k * 8 + 4, true);
+              const candidate = charShapes[cShapeId];
+              if (candidate && (!bestStyle || candidate.sizePt > bestStyle.sizePt)) {
+                bestStyle = candidate;
+              }
+            }
+            if (bestStyle) curCharStyle = bestStyle;
             return;
           }
 
