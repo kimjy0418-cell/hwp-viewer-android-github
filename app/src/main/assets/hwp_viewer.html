@@ -104,11 +104,6 @@
       cursor: pointer;
     }
 
-    #empty-state.dragover {
-      border-color: var(--accent);
-      background: #eff6ff;
-    }
-
     #empty-state h2 {
       margin: 0 0 8px;
       font-size: 17px;
@@ -214,13 +209,10 @@
     </div>
   </main>
 
-  <!-- GitHub Actions 빌드 시 자동 생성되는 로컬 오프라인 번들 -->
+  <script src="./jszip.min.js"></script>
   <script src="./hwp_bundle.js"></script>
 
   <script>
-    const Viewer = window.HwpViewer;
-    const JSZip = window.JSZip;
-
     const fileInput = document.getElementById('file-input');
     const openBtn = document.getElementById('open-btn');
     const emptyState = document.getElementById('empty-state');
@@ -259,10 +251,24 @@
       applyZoom(targetScale);
     }
 
+    function hasAncestorLocalName(el, name) {
+      let cur = el.parentElement;
+      while (cur) {
+        if (cur.localName === name) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+
     async function renderHwpx(arrayBuffer) {
-      const zip = await JSZip.loadAsync(arrayBuffer);
+      const JSZipLib = window.JSZip;
+      if (!JSZipLib) {
+        throw new Error('JSZip 압축 해제 모듈이 로드되지 않았습니다.');
+      }
+
+      const zip = await JSZipLib.loadAsync(arrayBuffer);
       const sectionFiles = Object.keys(zip.files)
-        .filter((name) => /^Contents\/section\d+\.xml$/i.test(name))
+        .filter((name) => /^\/?Contents[\/\\]section\d+\.xml$/i.test(name))
         .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
       if (sectionFiles.length === 0) {
@@ -279,32 +285,33 @@
 
         const paragraphs = xmlDoc.getElementsByTagNameNS('*', 'p');
         for (const p of paragraphs) {
-          if (p.closest && p.closest('tbl')) continue;
+          if (hasAncestorLocalName(p, 'tbl')) continue;
 
           const tables = p.getElementsByTagNameNS('*', 'tbl');
-          if (tables.length > 0) {
-            for (const tbl of tables) {
-              const tableEl = document.createElement('table');
-              const rows = tbl.getElementsByTagNameNS('*', 'tr');
-              for (const tr of rows) {
-                const trEl = document.createElement('tr');
-                const cells = tr.getElementsByTagNameNS('*', 'tc');
-                for (const tc of cells) {
-                  const tdEl = document.createElement('td');
-                  const cellTexts = Array.from(tc.getElementsByTagNameNS('*', 't'))
-                    .map((t) => t.textContent)
-                    .join('');
-                  tdEl.textContent = cellTexts;
-                  trEl.appendChild(tdEl);
-                }
-                tableEl.appendChild(trEl);
+          for (const tbl of tables) {
+            if (hasAncestorLocalName(tbl, 'tbl')) continue;
+            const tableEl = document.createElement('table');
+            const rows = tbl.getElementsByTagNameNS('*', 'tr');
+            for (const tr of rows) {
+              if (tr.parentElement && tr.parentElement !== tbl) continue;
+              const trEl = document.createElement('tr');
+              const cells = tr.getElementsByTagNameNS('*', 'tc');
+              for (const tc of cells) {
+                if (tc.parentElement && tc.parentElement !== tr) continue;
+                const tdEl = document.createElement('td');
+                const cellTexts = Array.from(tc.getElementsByTagNameNS('*', 't'))
+                  .map((t) => t.textContent)
+                  .join('');
+                tdEl.textContent = cellTexts;
+                trEl.appendChild(tdEl);
               }
-              docEl.appendChild(tableEl);
+              tableEl.appendChild(trEl);
             }
+            docEl.appendChild(tableEl);
           }
 
           const texts = Array.from(p.getElementsByTagNameNS('*', 't'))
-            .filter((t) => !t.closest || !t.closest('tbl'))
+            .filter((t) => !hasAncestorLocalName(t, 'tbl'))
             .map((t) => t.textContent)
             .join('');
 
@@ -338,6 +345,10 @@
         const buffer = await file.arrayBuffer();
 
         if (ext === 'hwp') {
+          const Viewer = window.HwpViewer;
+          if (!Viewer) {
+            throw new Error('HWP 뷰어 엔진이 초기화되지 않았습니다.');
+          }
           const uint8 = new Uint8Array(buffer);
           new Viewer(viewerContent, uint8, { type: 'array' });
         } else {
@@ -353,7 +364,7 @@
         emptyState.style.display = 'block';
         setStatus(
           'error',
-          `문서를 열 수 없습니다. 암호화·배포용 문서이거나 지원하지 않는 구버전(HWP 3.0)일 수 있습니다. (${err.message || '파싱 오류'})`
+          `문서를 열 수 없습니다. 암호화·배포용 문서이거나 지원하지 않는 형식일 수 있습니다. (${err.message || '파싱 오류'})`
         );
       }
     }
@@ -370,7 +381,6 @@
     document.getElementById('zoom-fit').addEventListener('click', fitToWidth);
     window.addEventListener('resize', () => fitToWidth());
 
-    // 안드로이드 네이티브(MainActivity)에서 파일 데이터 수신
     window.loadHwpFromBase64 = async (fileName, base64) => {
       try {
         const binary = atob(base64);
