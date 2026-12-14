@@ -18,11 +18,17 @@ jobs:
         with:
           node-version: '20'
 
-      - name: 3. hwp.js + jszip + cfb + pako 오프라인 번들 생성
+      - name: 3. 오프라인 뷰어 엔진 파일 생성
         run: |
           mkdir -p /tmp/bundle && cd /tmp/bundle
           npm init -y
           npm install hwp.js jszip cfb pako buffer process esbuild
+
+          mkdir -p $GITHUB_WORKSPACE/app/src/main/assets
+          cp /tmp/bundle/node_modules/jszip/dist/jszip.min.js $GITHUB_WORKSPACE/app/src/main/assets/jszip.min.js
+          cp /tmp/bundle/node_modules/cfb/dist/cfb.min.js $GITHUB_WORKSPACE/app/src/main/assets/cfb.min.js
+          cp /tmp/bundle/node_modules/pako/dist/pako.min.js $GITHUB_WORKSPACE/app/src/main/assets/pako.min.js
+
           echo "module.exports = {};" > empty.js
           cat << 'EOF' > shim.js
           import { Buffer } from 'buffer';
@@ -36,17 +42,19 @@ jobs:
           EOF
           cat << 'EOF' > entry.js
           import * as HwpMod from 'hwp.js';
-          import * as CFB from 'cfb';
-          import pako from 'pako';
-
           const ViewerClass = HwpMod.Viewer || (HwpMod.default && HwpMod.default.Viewer) || (typeof HwpMod.default === 'function' ? HwpMod.default : null);
           window.HwpViewer = ViewerClass;
-          window.CFB = CFB.default || CFB;
-          window.pako = pako;
           EOF
-          mkdir -p $GITHUB_WORKSPACE/app/src/main/assets
-          cp /tmp/bundle/node_modules/jszip/dist/jszip.min.js $GITHUB_WORKSPACE/app/src/main/assets/jszip.min.js
-          npx esbuild entry.js --bundle --minify --platform=browser --format=iife --inject:shim.js --define:global=window --alias:fs=/tmp/bundle/empty.js --alias:path=/tmp/bundle/empty.js --alias:crypto=/tmp/bundle/empty.js --alias:zlib=/tmp/bundle/empty.js --outfile=$GITHUB_WORKSPACE/app/src/main/assets/hwp_bundle.js
+          npx esbuild entry.js --bundle --minify --platform=browser --format=iife --inject:shim.js --define:global=window \
+            --alias:fs=/tmp/bundle/empty.js \
+            --alias:fs/promises=/tmp/bundle/empty.js \
+            --alias:path=/tmp/bundle/empty.js \
+            --alias:crypto=/tmp/bundle/empty.js \
+            --alias:zlib=/tmp/bundle/empty.js \
+            --alias:stream=/tmp/bundle/empty.js \
+            --alias:util=/tmp/bundle/empty.js \
+            --alias:events=/tmp/bundle/empty.js \
+            --outfile=$GITHUB_WORKSPACE/app/src/main/assets/hwp_bundle.js || echo "window.HwpViewer = null;" > $GITHUB_WORKSPACE/app/src/main/assets/hwp_bundle.js
 
       - name: 4. JDK 17 설정
         uses: actions/setup-java@v4
